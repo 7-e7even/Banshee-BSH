@@ -1,0 +1,142 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bsh
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: bsh
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bsh -d bsh"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bsh-volume-init:
+    image: alpine:3.20
+    command: ["sh", "-c", "chown -R 10001:10001 /mnt/deezer /mnt/storage /mnt/cold /mnt/quarantine"]
+    volumes:
+      - deezer_downloads:/mnt/deezer
+      - bns_storage:/mnt/storage
+      - bns_cold:/mnt/cold
+      - bns_quarantine:/mnt/quarantine
+
+  bsh-migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      BNS_ENVIRONMENT: ${BNS_ENVIRONMENT:-production}
+      BNS_SECRET_KEY: ${BNS_SECRET_KEY:?Set high-entropy BNS_SECRET_KEY (>=32 chars) in .env}
+      BNS_DATABASE_URL: postgresql+psycopg://bsh:${POSTGRES_PASSWORD}@postgres:5432/bsh
+
+  deezer-downloader:
+    image: kmille2/deezer-downloader:latest
+    restart: unless-stopped
+    depends_on:
+      bsh-volume-init:
+        condition: service_completed_successfully
+    user: "10001:10001"
+    environment:
+      DEEZER_COOKIE_ARL: ${DEEZER_COOKIE_ARL:-}
+    volumes:
+      - deezer_downloads:/mnt/deezer-downloader
+    security_opt:
+      - no-new-privileges:true
+
+  bsh-api:
+    build:
+      context: .
+      args:
+        BUILD_WITH_CLAMAV: ${BUILD_WITH_CLAMAV:-false}
+    restart: unless-stopped
+    depends_on:
+      bsh-migrate:
+        condition: service_completed_successfully
+      bsh-volume-init:
+        condition: service_completed_successfully
+    environment:
+      BNS_ENVIRONMENT: ${BNS_ENVIRONMENT:-production}
+      BNS_SECRET_KEY: ${BNS_SECRET_KEY:?Set high-entropy BNS_SECRET_KEY (>=32 chars) in .env}
+      BNS_DATABASE_URL: postgresql+psycopg://bsh:${POSTGRES_PASSWORD}@postgres:5432/bsh
+      BNS_BOOTSTRAP_ADMIN_EMAIL: ${BNS_BOOTSTRAP_ADMIN_EMAIL:-}
+      BNS_NGINX_ACCEL_PREFIX: /_protected_media
+      BNS_TRUSTED_PROXY_IPS: 127.0.0.1,172.16.0.0/12,10.0.0.0/8
+      BNS_RUN_WORKER_IN_API: "false"
+      BNS_CORS_ORIGINS: ${BNS_CORS_ORIGINS:-http://localhost:5173,http://localhost:8080}
+      BNS_OTP_CHANNEL: ${BNS_OTP_CHANNEL:-email_only}
+      BNS_LAZZARUS_DISPATCH_URL: ${BNS_LAZZARUS_DISPATCH_URL:-}
+      BNS_LAZZARUS_DISPATCH_API_KEY: ${BNS_LAZZARUS_DISPATCH_API_KEY:-}
+      LAZZARUS_SMTP_HOST: ${LAZZARUS_SMTP_HOST:-}
+      LAZZARUS_SMTP_PORT: ${LAZZARUS_SMTP_PORT:-465}
+      LAZZARUS_SMTP_USE_SSL: ${LAZZARUS_SMTP_USE_SSL:-true}
+      LAZZARUS_SMTP_USER: ${LAZZARUS_SMTP_USER:-}
+      LAZZARUS_SMTP_APP_PASSWORD: ${LAZZARUS_SMTP_APP_PASSWORD:-}
+    volumes:
+      - bns_storage:/var/lib/banshee/storage
+      - bns_cold:/var/lib/banshee/cold-masters
+      - bns_quarantine:/var/lib/banshee/quarantine
+    security_opt:
+      - no-new-privileges:true
+
+  bsh-worker:
+    build:
+      context: .
+      args:
+        BUILD_WITH_CLAMAV: ${BUILD_WITH_CLAMAV:-false}
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      bsh-migrate:
+        condition: service_completed_successfully
+      bsh-volume-init:
+        condition: service_completed_successfully
+      deezer-downloader:
+        condition: service_started
+    environment:
+      BNS_ENVIRONMENT: ${BNS_ENVIRONMENT:-production}
+      BNS_SECRET_KEY: ${BNS_SECRET_KEY:?Set high-entropy BNS_SECRET_KEY (>=32 chars) in .env}
+      BNS_DATABASE_URL: postgresql+psycopg://bsh:${POSTGRES_PASSWORD}@postgres:5432/bsh
+      BNS_DEEZER_DOWNLOADER_URL: http://deezer-downloader:5000
+      BNS_DEEZER_DOWNLOAD_DIR: /var/lib/banshee/deezer
+      BNS_DEEZER_REMOTE_DIR: /mnt/deezer-downloader
+      BNS_WORKER_CONCURRENCY: "2"
+      BNS_LAZZARUS_DISPATCH_URL: ${BNS_LAZZARUS_DISPATCH_URL:-}
+      BNS_LAZZARUS_DISPATCH_API_KEY: ${BNS_LAZZARUS_DISPATCH_API_KEY:-}
+    volumes:
+      - bns_storage:/var/lib/banshee/storage
+      - bns_cold:/var/lib/banshee/cold-masters
+      - bns_quarantine:/var/lib/banshee/quarantine
+      - deezer_downloads:/var/lib/banshee/deezer
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.cli", "worker-health", "--max-age", "120"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+
+  bsh-nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - bsh-api
+    ports:
+      - "${BNS_HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./deploy/nginx/bsh.conf:/etc/nginx/conf.d/default.conf:ro
+      - bns_storage:/var/lib/banshee/storage:ro
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pg_data:
+  bns_storage:
+  bns_cold:
+  bns_quarantine:
+  deezer_downloads:

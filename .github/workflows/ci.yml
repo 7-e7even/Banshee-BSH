@@ -1,0 +1,65 @@
+name: BSH Backend CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  test-sqlite-and-postgres16:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: bsh_test
+          POSTGRES_PASSWORD: bsh_ci_strong_password_9911
+          POSTGRES_DB: bsh_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bsh_test -d bsh_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock
+          pip install -r requirements-dev.txt
+
+      - name: Verify zero inline comments style invariant
+        run: |
+          python -c "
+          import pathlib, tokenize
+          for p in sorted(pathlib.Path('.').rglob('*.py')):
+              if '.venv' in p.parts:
+                  continue
+              with p.open('rb') as f:
+                  for tok in tokenize.tokenize(f.readline):
+                      assert tok.type != tokenize.COMMENT, f'Inline comment in {p}:{tok.start[0]}'
+          "
+
+      - name: Run full test suite on SQLite WAL + FTS5 (0 skips)
+        run: pytest -v -rs
+
+      - name: Verify Alembic migration and E2E suite on PostgreSQL 16 (pg_trgm)
+        env:
+          BNS_CI_POSTGRES_URL: postgresql+psycopg://bsh_test:bsh_ci_strong_password_9911@127.0.0.1:5432/bsh_test
+        run: |
+          BNS_DATABASE_URL="$BNS_CI_POSTGRES_URL" alembic upgrade head
+          pytest -v -rs
