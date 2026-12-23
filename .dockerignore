@@ -8,3 +8,4 @@ bns-data/
 *.db-wal
 *.db-shm
 .git/
+docs-assets/

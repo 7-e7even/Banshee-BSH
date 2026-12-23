@@ -16,6 +16,8 @@ BSH resuelve estas tensiones separando de forma estricta la **escritura pesada**
 - Las rutas de lectura entregan archivos listos para acceso aleatorio por rangos de bytes (`HTTP 206 Partial Content`) o instantaneas precalculadas en base de datos, manteniendo tiempos de respuesta de pocos milisegundos incluso en hardware modesto o capas gratuitas de nube.
 - La creacion local tiene prioridad estructural: las subidas independientes (`indie_upload`) no consumen cuota diaria, encabezan las busquedas y conservan su archivo maestro en almacenamiento frio.
 
+![Arquitectura de dos planos de BSH](docs-assets/BSH-DOC1.jpeg)
+
 ---
 
 ## Capitulo II. Principios que Dieron Origen a los Modulos
@@ -48,6 +50,8 @@ El proyecto se organiza en capas concentricas sobre Python 3.12, FastAPI, SQLAlc
 
 ## Capitulo IV. Adquisicion, Cuotas y Tuberia de Audio
 
+![Flujo de adquisicion, cuota diaria y deduplicacion CAS](docs-assets/BSH-DOC2.jpeg)
+
 Cuando una pista entra al sistema, atraviesa cuatro etapas aisladas:
 
 ### 1. Deduplicacion temprana y reserva de ficha
@@ -66,6 +70,8 @@ Si el `SHA-256` del audio fuente ya existe en `audio_blobs`, el sistema enlaza e
 
 ## Capitulo V. Motor de Ilusiones y Primitivas Visuales
 
+![Primitivas numericas del Motor de Ilusiones](docs-assets/BSH-DOC3.jpeg)
+
 Para que telefonos de gama media dibujen una interfaz viva a 30 o 60 cuadros por segundo sin decodificar audio en JavaScript, `analysis.py` produce cuatro artefactos compactos durante la ingesta:
 
 - **Tabla de 64 paletas (`palettes.py`):** Sesenta y cuatro cuartetos `(background, surface, primary, accent)` pensados para pantallas OLED con contraste verificado segun WCAG 2.1. La tabla entera pesa `768 bytes` (`/api/palettes.bin`), por lo que cada usuario, pista o comunidad solo almacena y transmite un indice `palette_id` de 0 a 63.
@@ -76,6 +82,8 @@ Para que telefonos de gama media dibujen una interfaz viva a 30 o 60 cuadros por
 ---
 
 ## Capitulo VI. Descubrimiento, Comunidad e Identidad
+
+![Descubrimiento, telemetria de escucha y clustering por snapshots](docs-assets/BSH-DOC4.jpeg)
 
 ### Busqueda y pantalla de inicio
 `search_home.py` concentra la experiencia cotidiana en dos puntos de entrada:
