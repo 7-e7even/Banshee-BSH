@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     stalled_queue_alert_minutes: int = 10
     clustering_interval_hours: int = 24
 
+    offline_license_ttl_days: int = 30
+    max_devices_per_user: int = 5
+
     log_json: bool = True
 
     @field_validator("storage_root", "cold_storage_root", "quarantine_root", "job_workdir_root", "deezer_download_dir")

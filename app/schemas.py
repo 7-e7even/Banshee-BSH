@@ -375,3 +375,61 @@ class PlayBatchResponse(BaseModel):
     accepted: int
     duplicates: int
     rejected_short: int
+
+
+class DeviceRegisterRequest(BaseModel):
+    """Register an Android/PWA device to receive hardware-sealed offline vault keys."""
+
+    device_name: str = Field(..., min_length=2, max_length=80)
+    platform: Literal["android", "pwa"] = "android"
+
+
+class DeviceOut(ORMModel):
+    """Registered user device view."""
+
+    id: str
+    device_name: str
+    platform: str
+    is_active: bool
+    last_used_at: datetime
+    created_at: datetime
+
+
+class DeviceRegisterResponse(BaseModel):
+    """One-time Device Wrapping Key (DWK) handshake to seal inside Android Hardware Keystore."""
+
+    device: DeviceOut
+    device_wrapping_key_b64: str
+    key_algorithm: str = "AES-256-GCM"
+
+
+class OfflineLicenseRequest(BaseModel):
+    """Request an offline encrypted vault license bound to a registered device."""
+
+    device_id: str = Field(..., min_length=6, max_length=32)
+
+
+class OfflineLicenseBatchRenewRequest(BaseModel):
+    """Renew multiple offline track licenses for an active device in a single roundtrip."""
+
+    device_id: str = Field(..., min_length=6, max_length=32)
+    track_ids: list[str] = Field(..., min_length=1, max_length=200)
+
+
+class OfflineLicenseResponse(BaseModel):
+    """Device-wrapped AES-256-CTR credentials and opaque download URLs for encrypted offline storage."""
+
+    track_id: str
+    device_id: str
+    opaque_filename: str
+    opaque_motion_filename: str
+    cipher: str = "AES-256-CTR"
+    key_wrap: str = "AES-256-GCM"
+    wrapped_key_material_b64: str
+    aad_context: str
+    audio_mime: str
+    plaintext_sha256: str
+    plaintext_size_bytes: int
+    encrypted_audio_url: str
+    encrypted_motion_url: str
+    license_expires_at: datetime

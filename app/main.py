@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app import __version__
-from app.api.routes import auth, deezer, groups, jobs, phase2, search_home, tracks, users
+from app.api.routes import auth, deezer, groups, jobs, offline, phase2, search_home, tracks, users
 from app.core.config import get_settings, validate_runtime_security
 from app.core.logging_obs import configure_logging, normalize_request_id, request_id_ctx
 from app.db.session import SessionLocal
@@ -131,6 +131,8 @@ def create_app() -> FastAPI:
     application.include_router(deezer.quota_router)
     application.include_router(search_home.api_router)
     application.include_router(tracks.router)
+    application.include_router(offline.offline_router)
+    application.include_router(offline.track_offline_router)
     application.include_router(jobs.router)
     application.include_router(phase2.router)
 

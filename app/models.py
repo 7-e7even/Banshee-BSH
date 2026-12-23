@@ -317,3 +317,19 @@ class WorkerHeartbeat(Base):
     active_jobs: Mapped[int] = mapped_column(Integer, default=0)
     oldest_queued_age_s: Mapped[int] = mapped_column(Integer, default=0)
     last_alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserDevice(Base):
+    """Registered client device authorized to unwrap AES-256-GCM offline vault licenses."""
+
+    __tablename__ = "user_devices"
+    __table_args__ = (Index("ix_user_devices_user_active", "user_id", "is_active"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("dev"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    device_name: Mapped[str] = mapped_column(String(80))
+    platform: Mapped[str] = mapped_column(String(24), default="android")
+    key_salt_hex: Mapped[str] = mapped_column(String(64))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

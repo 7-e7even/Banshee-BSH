@@ -18,6 +18,7 @@ _hasher = PasswordHasher()
 
 TOKEN_SCOPE_ACCESS = "access"
 TOKEN_SCOPE_MEDIA = "media"
+TOKEN_SCOPE_OFFLINE = "offline"
 
 
 class TokenError(Exception):
@@ -64,6 +65,21 @@ def create_media_token(user_id: str, track_id: str, token_version: int) -> str:
     ttl = timedelta(minutes=get_settings().media_token_ttl_minutes)
     return _encode(
         {"sub": user_id, "scope": TOKEN_SCOPE_MEDIA, "trk": track_id, "ver": int(token_version)},
+        ttl,
+    )
+
+
+def create_offline_package_token(user_id: str, track_id: str, device_id: str, token_version: int) -> str:
+    """Create a short-lived token authorizing encrypted offline blob download for one registered device."""
+    ttl = timedelta(minutes=get_settings().media_token_ttl_minutes)
+    return _encode(
+        {
+            "sub": user_id,
+            "scope": TOKEN_SCOPE_OFFLINE,
+            "trk": track_id,
+            "dev": device_id,
+            "ver": int(token_version),
+        },
         ttl,
     )
 

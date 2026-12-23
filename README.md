@@ -130,3 +130,9 @@ El repositorio contempla dos topologias listas para produccion:
 # Consultar estado de salud del worker y drenaje de cola
 .venv/bin/python -m app.cli worker-health
 ```
+
+---
+
+## Documentacion Complementaria
+
+- [Guia de Arquitectura Hibrida Android, Boveda Offline Cifrada e Integracion Frontend-Backend](docs/FRONTEND_ANDROID_INTEGRATION.md)

@@ -414,6 +414,83 @@ class BSHPlanMaestroV2IntegrationTests(unittest.TestCase):
             p2 = client.get("/api/phase2/clusters", headers=alice_hdr).json()
             self.assertGreaterEqual(p2["users"], 2)
 
+            import base64
+            import hashlib
+            from app.services import crypto_vault
+
+            dev_reg = client.post(
+                "/api/offline/devices/register",
+                headers=bruno_hdr,
+                json={"device_name": "Pixel 9 Pro", "platform": "android"},
+            )
+            self.assertEqual(dev_reg.status_code, 201, dev_reg.text)
+            dev_id = dev_reg.json()["device"]["id"]
+            dwk = base64.urlsafe_b64decode(dev_reg.json()["device_wrapping_key_b64"])
+            self.assertEqual(len(dwk), 32)
+
+            lic_resp = client.post(
+                f"/api/tracks/{bruno_track_id}/offline-license",
+                headers=bruno_hdr,
+                json={"device_id": dev_id},
+            )
+            self.assertEqual(lic_resp.status_code, 200, lic_resp.text)
+            lic = lic_resp.json()
+            self.assertEqual(len(lic["opaque_filename"]), 32)
+            self.assertNotIn(".", lic["opaque_filename"])
+
+            enc_full = client.get(lic["encrypted_audio_url"])
+            self.assertEqual(enc_full.status_code, 200)
+            ciphertext = enc_full.content
+            for magic in (b"OggS", b"ID3", b"fLaC", b"RIFF", b"BSHM"):
+                self.assertFalse(ciphertext.startswith(magic))
+
+            enc_slice = client.get(
+                lic["encrypted_audio_url"],
+                headers={"Range": "bytes=37-548"},
+            )
+            self.assertEqual(enc_slice.status_code, 206)
+            self.assertEqual(enc_slice.content, ciphertext[37:549])
+
+            unwrapped = crypto_vault.aes256_gcm_unwrap(
+                dwk,
+                base64.urlsafe_b64decode(lic["wrapped_key_material_b64"]),
+                aad=lic["aad_context"].encode("utf-8"),
+            )
+            self.assertEqual(len(unwrapped), 48)
+            cek, audio_iv, motion_iv = unwrapped[:32], unwrapped[32:40], unwrapped[40:48]
+
+            decrypted_audio = crypto_vault.aes256_ctr_transform_at_offset(cek, audio_iv, ciphertext, 0)
+            self.assertTrue(decrypted_audio.startswith(b"OggS"))
+            self.assertEqual(hashlib.sha256(decrypted_audio).hexdigest(), lic["plaintext_sha256"])
+
+            enc_motion = client.get(lic["encrypted_motion_url"])
+            self.assertEqual(enc_motion.status_code, 200)
+            self.assertFalse(enc_motion.content.startswith(b"BSHM"))
+            dec_motion = crypto_vault.aes256_ctr_transform_at_offset(cek, motion_iv, enc_motion.content, 0)
+            m_ver, m_fps, m_nibs = analysis.unpack_motion_binary(dec_motion)
+            self.assertEqual((m_ver, m_fps), (1, 20))
+            self.assertGreater(len(m_nibs), 1200)
+
+            renewed = client.post(
+                "/api/offline/licenses/renew",
+                headers=bruno_hdr,
+                json={"device_id": dev_id, "track_ids": [bruno_track_id]},
+            )
+            self.assertEqual(renewed.status_code, 200)
+            self.assertEqual(len(renewed.json()), 1)
+
+            rev = client.delete(f"/api/offline/devices/{dev_id}", headers=bruno_hdr)
+            self.assertEqual(rev.status_code, 204)
+            self.assertEqual(client.get(lic["encrypted_audio_url"]).status_code, 403)
+            self.assertEqual(
+                client.post(
+                    "/api/offline/licenses/renew",
+                    headers=bruno_hdr,
+                    json={"device_id": dev_id, "track_ids": [bruno_track_id]},
+                ).status_code,
+                403,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
