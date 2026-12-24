@@ -24,8 +24,15 @@ install_docker_if_missing() {
     if command -v docker >/dev/null 2>&1; then
         echo "[1/5] Docker ya esta instalado: $(docker --version)"
     else
-        echo "[1/5] Instalando Docker Engine y Compose v2 en Linux Mint / Ubuntu..."
-        sudo apt-get update
+        echo "[1/5] Instalando Docker Engine y Compose v2 desde repositorios oficiales Ubuntu/Mint..."
+        if [ -f /etc/apt/sources.list.d/official-package-repositories.list ]; then
+            sudo apt-get update \
+                -o Dir::Etc::sourcelist="/etc/apt/sources.list.d/official-package-repositories.list" \
+                -o Dir::Etc::sourceparts="-" \
+                -o APT::Get::List-Cleanup="0" || true
+        else
+            sudo apt-get update || true
+        fi
         sudo apt-get install -y ca-certificates curl docker.io docker-compose-v2
     fi
 
