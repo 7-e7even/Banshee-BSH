@@ -210,3 +210,25 @@ El servicio `Media3` en Kotlin desenvuelve los 48 bytes de la licencia en RAM us
 1. **Pausa total en segundo plano:** Al dispararse `Activity.onStop()` o `Lifecycle.Event.ON_STOP` (pantalla bloqueada o app minimizada), pausar por completo el `GLSurfaceView` (`RENDERMODE_WHEN_DIRTY` / detener el bucle de cuadros). El `MediaSessionService` sigue reproduciendo el audio con consumo minimo de CPU y `0%` de GPU.
 2. **Presupuesto de cuadros y densidad:** Fijar `30 fps` por defecto en el shader y limitar el *device pixel ratio* del buffer OpenGL a un maximo de `2.0`; habilitar `60 fps` solo si el tiempo medio de cuadro en GPU es inferior a `8 ms` sin caidas.
 3. **Accesibilidad:** Si el sistema reporta animaciones reducidas (`Settings.Global.ANIMATOR_DURATION_SCALE == 0` o `prefers-reduced-motion: reduce`), renderizar un unico cuadro estatico del genoma visual al cambiar de cancion.
+
+---
+
+## Capitulo V. Conexion Local desde el APK Android hacia la Laptop (`http://192.168.1.72:8000`)
+
+Durante las pruebas en red local con el contenedor Alpine corriendo en la laptop (`./scripts/run_alpine_lan.sh`):
+
+1. **URL Base de API en el APK:** Configurar el cliente HTTP y `ExoPlayer` hacia `http://192.168.1.72:8000`.
+2. **Permiso de trafico HTTP en red privada (`res/xml/network_security_config.xml`):** Android 9+ bloquea trafico HTTP sin TLS por defecto. En lugar de abrir trafico en texto plano hacia todo Internet, declarar explicitamente la IP de desarrollo en `android/app/src/main/res/xml/network_security_config.xml` y referenciarlo en `AndroidManifest.xml` (`android:networkSecurityConfig="@xml/network_security_config"`):
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.1.72</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>
+```
+
+3. **Lectura de codigos OTP locales:** Mientras `lazzarus-dispatch` opera en modo desarrollo sin salida SMTP activa, consultar los codigos OTP enviados al registrarse desde el celular ejecutando `./scripts/run_alpine_lan.sh otp` en la laptop.
