@@ -137,7 +137,7 @@ def _search_local_catalog(
 )
 async def unified_search(
     request: Request,
-    q: str = Query(..., min_length=1, max_length=120),
+    q: str = Query(default="", max_length=120),
     min_s: int = Query(default=60, ge=15, le=3600),
     max_s: int = Query(default=600, ge=30, le=3600),
     include_external: bool = Query(default=True),
@@ -150,8 +150,10 @@ async def unified_search(
     if max_s < min_s:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="max_s debe ser mayor o igual a min_s")
 
+    effective_q = q.strip() or get_settings().seed_query
+
     def _local_phase() -> tuple[list[TrackCardOut], list[TrackCardOut]]:
-        return _search_local_catalog(db, user=user, query=q, min_s=min_s, max_s=max_s)
+        return _search_local_catalog(db, user=user, query=effective_q, min_s=min_s, max_s=max_s)
 
     exclusives, catalog_ready = await asyncio.to_thread(_local_phase)
 
@@ -159,7 +161,7 @@ async def unified_search(
     if include_external:
         dz_client: DeezerClient = getattr(request.app.state, "deezer_client", None) or DeezerClient()
         try:
-            ext_items = await dz_client.search_public_tracks(q, min_s=min_s, max_s=max_s)
+            ext_items = await dz_client.search_public_tracks(effective_q, min_s=min_s, max_s=max_s)
         except DeezerError:
             ext_items = []
 
@@ -209,7 +211,7 @@ async def unified_search(
             external_out = await asyncio.to_thread(_annotate_external)
 
     return UnifiedSearchResponse(
-        query=q.strip(),
+        query=effective_q,
         min_s=min_s,
         max_s=max_s,
         exclusives_indie=exclusives,

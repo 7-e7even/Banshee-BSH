@@ -87,6 +87,10 @@ class Settings(BaseSettings):
 
     search_cache_ttl_s: int = 180
 
+    seed_on_empty_catalog: bool = True
+    seed_query: str = "Peso Pluma"
+    seed_limit: int = Field(default=15, ge=1, le=25)
+
     otp_channel: OTPChannelMode = "email_only"
     otp_ttl_minutes: int = 10
     otp_max_attempts: int = 5

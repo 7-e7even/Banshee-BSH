@@ -28,7 +28,7 @@ from app.models import (
     IngestJob,
     WorkerHeartbeat,
 )
-from app.services import clustering, pipeline, quota, storage
+from app.services import clustering, pipeline, quota, seed, storage
 from app.services.deezer_client import DeezerClient
 from app.services.otp_dispatcher import OTPDispatcher
 from app.services.providers import (
@@ -61,6 +61,7 @@ class JobWorker:
         """Configure worker providers, concurrency and unique node identity."""
         self.settings = get_settings()
         dz_client = deezer_client or DeezerClient(self.settings)
+        self.deezer_client = dz_client
         self.providers: dict[str, IngestProvider] = providers or {
             PROVIDER_DEEZER: DeezerIngestProvider(client=dz_client, settings=self.settings),
             PROVIDER_YOUTUBE: YouTubeAudioIngestProvider(settings=self.settings),
@@ -80,8 +81,9 @@ class JobWorker:
         self._wake.set()
 
     async def start(self) -> None:
-        """Recover stale jobs, write initial heartbeat/snapshot and spawn worker + monitor loops."""
+        """Recover stale jobs, auto-seed empty catalog, write heartbeat/snapshot and spawn worker loops."""
         await asyncio.to_thread(self.recover_stale_jobs)
+        await seed.seed_catalog_if_empty(deezer_client=self.deezer_client, settings=self.settings)
         await asyncio.to_thread(self.record_heartbeat_and_check_stall)
         await asyncio.to_thread(self._maybe_refresh_snapshots, True)
         self._tasks = [asyncio.create_task(self._loop(i)) for i in range(self.concurrency)]
@@ -136,7 +138,8 @@ class JobWorker:
         return None
 
     async def _loop(self, _index: int) -> None:
-        """Worker loop claiming and processing jobs."""
+        """Worker loop claiming and processing jobs, refreshing snapshots once a burst drains."""
+        processed_since_idle = 0
         while not self._stop.is_set():
             try:
                 job_id = await asyncio.to_thread(self.claim_next)
@@ -144,6 +147,12 @@ class JobWorker:
                 log.exception("Failed claiming job")
                 job_id = None
             if job_id is None:
+                if processed_since_idle > 0 and self._active_jobs == 0:
+                    processed_since_idle = 0
+                    try:
+                        await asyncio.to_thread(self._maybe_refresh_snapshots, True)
+                    except Exception:
+                        log.exception("Post-drain snapshot refresh failed")
                 self._wake.clear()
                 try:
                     await asyncio.wait_for(self._wake.wait(), timeout=self.settings.worker_poll_interval_s)
@@ -151,6 +160,7 @@ class JobWorker:
                     pass
                 continue
             await self.process(job_id)
+            processed_since_idle += 1
 
     async def _housekeeping_loop(self) -> None:
         """Periodic heartbeat, 10-minute stall monitor and daily batch K-Means snapshot scheduler."""

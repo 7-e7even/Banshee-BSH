@@ -43,6 +43,7 @@ class BSHPlanMaestroV2IntegrationTests(unittest.TestCase):
         os.environ["BNS_JOB_WORKDIR_ROOT"] = str(base / "jobs")
         os.environ["BNS_DEEZER_DOWNLOAD_DIR"] = str(base / "deezer")
         os.environ["BNS_RUN_WORKER_IN_API"] = "false"
+        os.environ["BNS_SEED_ON_EMPTY_CATALOG"] = "false"
         os.environ["BNS_PROVIDER_COOLDOWN_S"] = "0.0"
         os.environ["BNS_OTP_CHANNEL"] = "email_only"
         os.environ["BNS_NGINX_ACCEL_PREFIX"] = ""
@@ -490,6 +491,90 @@ class BSHPlanMaestroV2IntegrationTests(unittest.TestCase):
                 ).status_code,
                 403,
             )
+
+    def test_empty_catalog_auto_seeds_peso_pluma(self) -> None:
+        """Verify an empty deployment searches Peso Pluma, enqueues initial tracks and populates ready public catalog."""
+        from app.core.config import get_settings
+        from app.main import create_app
+        from app.services import seed
+        from app.services.deezer_client import DeezerClient
+        from app.worker import JobWorker
+
+        os.environ["BNS_SEED_ON_EMPTY_CATALOG"] = "true"
+        os.environ["BNS_SEED_QUERY"] = "Peso Pluma"
+        os.environ["BNS_SEED_LIMIT"] = "3"
+        get_settings.cache_clear()
+        cfg = get_settings()
+
+        for idx in (1, 2, 3):
+            synthesize_beat_wav(self.base / "deezer" / f"pp_{idx}.wav", bpm=118.0 + idx * 2, duration_s=62.0, sr=11025)
+
+        def mock_pp_transport(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/search/track":
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": [
+                            {
+                                "id": 7000 + i,
+                                "title": f"Corrido {i}",
+                                "duration": 62,
+                                "artist": {"name": "Peso Pluma"},
+                                "album": {"title": "Genesis"},
+                            }
+                            for i in (1, 2, 3, 4)
+                        ]
+                    },
+                )
+            if request.url.path == "/download":
+                body = json.loads(request.content.decode())
+                mid = int(body["music_id"])
+                return httpx.Response(200, json={"task_id": f"pp-{mid}"})
+            if request.url.path == "/queue":
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "id": f"pp-{7000 + i}",
+                            "state": "mission accomplished",
+                            "result": f"[&#39;songs/pp_{i}.wav&#39;]",
+                            "exception": "None",
+                        }
+                        for i in (1, 2, 3)
+                    ],
+                )
+            return httpx.Response(404)
+
+        dz_client = DeezerClient(settings=cfg, transport=httpx.MockTransport(mock_pp_transport))
+        enqueued = asyncio.run(seed.seed_catalog_if_empty(deezer_client=dz_client, settings=cfg))
+        self.assertEqual(len(enqueued), 3)
+
+        enqueued_second_boot = asyncio.run(seed.seed_catalog_if_empty(deezer_client=dz_client, settings=cfg))
+        self.assertEqual(enqueued_second_boot, [])
+
+        worker = JobWorker(deezer_client=dz_client, concurrency=1)
+        asyncio.run(worker.run_until_idle())
+
+        app = create_app()
+        app.state.deezer_client = dz_client
+        with TestClient(app) as client:
+            reg = client.post(
+                "/api/auth/register",
+                json={
+                    "username": "oyente",
+                    "email": "oyente@bsh.mx",
+                    "phone_e164": "+525598765432",
+                    "password": "StrongPassword123!",
+                },
+            )
+            hdr = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            tracks = client.get("/api/tracks", headers=hdr).json()
+            self.assertEqual(tracks["total"], 3)
+            self.assertEqual(tracks["tracks"][0]["artist"], "Peso Pluma")
+
+            default_search = client.get("/api/search", headers=hdr).json()
+            self.assertEqual(default_search["query"], "Peso Pluma")
+            self.assertEqual(len(default_search["catalog_ready"]), 3)
 
 
 if __name__ == "__main__":

@@ -189,13 +189,15 @@ class DeezerClient:
                 for entry in tasks:
                     if str(entry.get("id")) != task_id:
                         continue
-                    state = str(entry.get("state", "")).lower()
+                    state = str(entry.get("state", "")).lower().strip()
                     exc_text = html.unescape(str(entry.get("exception") or "")).strip()
                     has_exception = exc_text not in {"", "None", "null"}
                     if state == "failed" or has_exception:
                         raise DeezerError("Upstream Deezer track download failed", status_code=502)
                     raw_res = html.unescape(str(entry.get("result") or "")).strip()
-                    if state in {"finished", "done", "mpd_update"} and raw_res not in {"", "None", "[]"}:
+                    if state in {"mission accomplished", "finished", "done", "mpd_update"}:
+                        if raw_res in {"", "None", "[]"}:
+                            raise DeezerError("Track unavailable or restricted on Deezer", status_code=422)
                         finished_task = entry
                         break
                 if finished_task is not None:

@@ -123,8 +123,9 @@ configure_firewall_if_active() {
 
 prepare_persistent_volume() {
     echo "[3/5] Preparando volumen local persistente en ${DATA_DIR} (UID 10001)..."
-    mkdir -p "${DATA_DIR}/storage" "${DATA_DIR}/cold-masters" "${DATA_DIR}/quarantine" "${DATA_DIR}/deezer"
+    mkdir -p "${DATA_DIR}/storage" "${DATA_DIR}/cold-masters" "${DATA_DIR}/quarantine" "${DATA_DIR}/deezer/songs"
     sudo chown -R 10001:10001 "${DATA_DIR}"
+    sudo chmod -R 0777 "${DATA_DIR}/deezer"
 }
 
 build_and_start_container() {
@@ -174,9 +175,13 @@ build_and_start_container() {
         -e BNS_DEEZER_DOWNLOADER_URL="${DEEZER_URL_ENV}" \
         -e BNS_DEEZER_DOWNLOAD_DIR="/var/lib/banshee/deezer" \
         -e BNS_DEEZER_REMOTE_DIR="/mnt/deezer-downloader" \
+        -e BNS_SEED_ON_EMPTY_CATALOG="${BNS_SEED_ON_EMPTY_CATALOG:-true}" \
+        -e BNS_SEED_QUERY="${BNS_SEED_QUERY:-Peso Pluma}" \
+        -e BNS_SEED_LIMIT="${BNS_SEED_LIMIT:-15}" \
         -e BNS_BOOTSTRAP_ADMIN_EMAIL="${BNS_BOOTSTRAP_ADMIN_EMAIL:-yoshimura.hayao@gmail.com}" \
         -e BNS_CORS_ORIGINS="${APK_CORS}" \
-        "${IMAGE_TAG}" >/dev/null
+        "${IMAGE_TAG}" \
+        uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers >/dev/null
 
     echo -n "      Esperando healthcheck en http://${LAN_IP}:${PORT}/healthz "
     for _ in $(seq 1 25); do

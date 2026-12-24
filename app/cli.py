@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 
@@ -10,7 +11,7 @@ from sqlalchemy import func, or_, select
 
 from app.db.session import SessionLocal
 from app.models import User
-from app.services import clustering
+from app.services import clustering, seed
 from app.worker import check_worker_health
 
 
@@ -53,6 +54,13 @@ def _cmd_refresh_snapshots(k: int | None) -> int:
     return 0
 
 
+def _cmd_seed_catalog(query: str | None, limit: int | None, force: bool) -> int:
+    """Enqueue initial seed tracks from public search when catalog is empty (or unconditionally with --force)."""
+    job_ids = asyncio.run(seed.seed_catalog_if_empty(force=force, override_query=query, override_limit=limit))
+    sys.stdout.write(json.dumps({"ok": True, "enqueued": len(job_ids), "job_ids": job_ids}) + "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI argument router for python -m app.cli."""
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="BSH operational utilities")
@@ -67,6 +75,11 @@ def main(argv: list[str] | None = None) -> int:
     p_snap = sub.add_parser("refresh-snapshots", help="Recompute community taste snapshots now")
     p_snap.add_argument("--k", type=int, default=None, help="Optional fixed cluster count")
 
+    p_seed = sub.add_parser("seed-catalog", help="Seed an empty catalog with tracks from public search")
+    p_seed.add_argument("--query", default=None, help="Artist or search query (defaults to BNS_SEED_QUERY)")
+    p_seed.add_argument("--limit", type=int, default=None, help="Number of tracks to enqueue (1..25)")
+    p_seed.add_argument("--force", action="store_true", help="Seed even if catalog is non-empty")
+
     args = parser.parse_args(argv)
     if args.command == "promote-admin":
         return _cmd_promote_admin(args.login)
@@ -74,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_worker_health(args.max_age)
     if args.command == "refresh-snapshots":
         return _cmd_refresh_snapshots(args.k)
+    if args.command == "seed-catalog":
+        return _cmd_seed_catalog(args.query, args.limit, args.force)
     return 1
 
 
