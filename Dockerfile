@@ -1,26 +1,62 @@
-FROM python:3.12-slim
+FROM python:3.12-alpine3.20 AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN apk add --no-cache \
+    build-base \
+    python3-dev \
+    linux-headers \
+    libffi-dev \
+    openssl-dev \
+    postgresql-dev \
+    zlib-dev \
+    jpeg-dev \
+    libwebp-dev
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /build
+COPY requirements.lock requirements.txt ./
+RUN pip install --no-cache-dir --upgrade pip wheel \
+    && pip install --no-cache-dir -r requirements.lock \
+    && pip install --no-cache-dir yt-dlp
+
+
+FROM python:3.12-alpine3.20 AS runtime
 
 ARG BUILD_WITH_CLAMAV=false
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH" \
     BNS_STORAGE_ROOT=/var/lib/banshee/storage \
     BNS_COLD_STORAGE_ROOT=/var/lib/banshee/cold-masters \
     BNS_QUARANTINE_ROOT=/var/lib/banshee/quarantine \
     BNS_JOB_WORKDIR_ROOT=/tmp/bns_jobs
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apk add --no-cache \
     ffmpeg \
     curl \
-    $(if [ "$BUILD_WITH_CLAMAV" = "true" ]; then echo "clamav clamav-daemon"; fi) \
-    && rm -rf /var/lib/apt/lists/*
+    tzdata \
+    ca-certificates \
+    openssl \
+    libffi \
+    libpq \
+    libstdc++ \
+    libgomp \
+    libjpeg-turbo \
+    libwebp \
+    zlib \
+    && if [ "$BUILD_WITH_CLAMAV" = "true" ]; then apk add --no-cache clamav clamav-daemon; fi
 
-RUN useradd -m -u 10001 -s /usr/sbin/nologin bnsuser
+RUN addgroup -g 10001 -S bnsuser \
+    && adduser -u 10001 -S -D -G bnsuser -s /sbin/nologin bnsuser
+
 WORKDIR /app
-
-COPY requirements.lock requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.lock && pip install --no-cache-dir yt-dlp
-
+COPY --from=builder /opt/venv /opt/venv
 COPY alembic.ini ./alembic.ini
 COPY alembic ./alembic
 COPY scripts/docker_entrypoint.sh /usr/local/bin/bsh-entrypoint

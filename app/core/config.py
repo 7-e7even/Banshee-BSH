@@ -41,7 +41,12 @@ class Settings(BaseSettings):
     bootstrap_admin_email: str = ""
     default_group_name: str = "BSH Nodo Inicial"
 
-    cors_origins: str = "http://localhost:5173,http://localhost:8080,http://localhost:4173"
+    cors_origins: str = (
+        "http://localhost,https://localhost,capacitor://localhost,"
+        "http://tauri.localhost,https://tauri.localhost,"
+        "http://localhost:5173,http://localhost:8080,http://localhost:4173"
+    )
+    cors_origin_regex: str = ""
     trusted_proxy_ips: str = "127.0.0.1"
 
     storage_root: Path = Path("./bns-data/storage")

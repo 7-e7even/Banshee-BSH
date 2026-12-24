@@ -61,9 +61,12 @@ def create_app() -> FastAPI:
 
     origins = settings.cors_origin_list
     allow_wildcard = origins == ["*"]
+    dev_lan_regex = r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$"
+    origin_regex = settings.cors_origin_regex.strip() or (None if settings.is_production else dev_lan_regex)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=["*"] if allow_wildcard else origins,
+        allow_origin_regex=None if allow_wildcard else origin_regex,
         allow_credentials=not allow_wildcard,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "Range", "If-None-Match", "X-Request-ID"],

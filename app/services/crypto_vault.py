@@ -11,11 +11,27 @@ import struct
 from collections.abc import Iterator
 from pathlib import Path
 
-_LIBCRYPTO_PATH = ctypes.util.find_library("crypto")
-if not _LIBCRYPTO_PATH:
+def _load_libcrypto() -> ctypes.CDLL:
+    """Load OpenSSL libcrypto across Alpine musl, Debian/Ubuntu glibc, macOS and BSD without ldconfig."""
+    candidates: list[str] = [
+        "libcrypto.so.3",
+        "/lib/libcrypto.so.3",
+        "/usr/lib/libcrypto.so.3",
+        "libcrypto.so.1.1",
+        "libcrypto.so",
+    ]
+    discovered = ctypes.util.find_library("crypto")
+    if discovered and discovered not in candidates:
+        candidates.append(discovered)
+    for name in candidates:
+        try:
+            return ctypes.CDLL(name)
+        except OSError:
+            continue
     raise RuntimeError("OpenSSL libcrypto shared library not found on system")
 
-_libcrypto = ctypes.CDLL(_LIBCRYPTO_PATH)
+
+_libcrypto = _load_libcrypto()
 
 _libcrypto.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
 _libcrypto.EVP_CIPHER_CTX_new.argtypes = []

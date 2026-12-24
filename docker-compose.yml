@@ -67,7 +67,8 @@ services:
       BNS_NGINX_ACCEL_PREFIX: /_protected_media
       BNS_TRUSTED_PROXY_IPS: 127.0.0.1,172.16.0.0/12,10.0.0.0/8
       BNS_RUN_WORKER_IN_API: "false"
-      BNS_CORS_ORIGINS: ${BNS_CORS_ORIGINS:-http://localhost:5173,http://localhost:8080}
+      BNS_CORS_ORIGINS: ${BNS_CORS_ORIGINS:-http://localhost,https://localhost,capacitor://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173,http://localhost:8080}
+      BNS_CORS_ORIGIN_REGEX: ${BNS_CORS_ORIGIN_REGEX:-}
       BNS_OTP_CHANNEL: ${BNS_OTP_CHANNEL:-email_only}
       BNS_LAZZARUS_DISPATCH_URL: ${BNS_LAZZARUS_DISPATCH_URL:-}
       BNS_LAZZARUS_DISPATCH_API_KEY: ${BNS_LAZZARUS_DISPATCH_API_KEY:-}
