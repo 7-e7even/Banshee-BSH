@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import html
 import re
 import shutil
 import threading
@@ -10,6 +12,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -187,38 +190,72 @@ class DeezerClient:
                     if str(entry.get("id")) != task_id:
                         continue
                     state = str(entry.get("state", "")).lower()
-                    if state == "failed" or entry.get("exception"):
+                    exc_text = html.unescape(str(entry.get("exception") or "")).strip()
+                    has_exception = exc_text not in {"", "None", "null"}
+                    if state == "failed" or has_exception:
                         raise DeezerError("Upstream Deezer track download failed", status_code=502)
-                    if state in {"finished", "done", "mpd_update"} and entry.get("result"):
+                    raw_res = html.unescape(str(entry.get("result") or "")).strip()
+                    if state in {"finished", "done", "mpd_update"} and raw_res not in {"", "None", "[]"}:
                         finished_task = entry
                         break
                 if finished_task is not None:
                     break
                 await asyncio.sleep(self.settings.deezer_poll_interval_s)
 
-        if finished_task is None:
-            raise DeezerError("Timed out waiting for deezer-downloader", status_code=504)
+            if finished_task is None:
+                raise DeezerError("Timed out waiting for deezer-downloader", status_code=504)
 
-        resolved_src = self._resolve_exact_result_path(finished_task.get("result"))
-        dest = workdir / f"deezer_{music_id}{resolved_src.suffix.lower()}"
-        await asyncio.to_thread(shutil.copyfile, resolved_src, dest)
-        try:
-            resolved_src.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return dest
+            reported_path = self._extract_reported_path(finished_task.get("result"))
+            local_src = self._try_resolve_shared_volume_path(reported_path)
+            if local_src is not None:
+                dest = workdir / f"deezer_{music_id}{local_src.suffix.lower()}"
+                await asyncio.to_thread(shutil.copyfile, local_src, dest)
+                try:
+                    local_src.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return dest
 
-    def _resolve_exact_result_path(self, result: Any) -> Path:
-        """Map an explicit result filename returned by deezer-downloader without mtime directory guessing."""
-        base = self.settings.deezer_download_dir.resolve()
-        raw: str | None = None
-        if isinstance(result, str) and result.strip():
-            raw = result.strip()
-        elif isinstance(result, list) and result and isinstance(result[0], str):
-            raw = result[0].strip()
-        if not raw:
+            rel_http = reported_path.lstrip("/")
+            remote_prefix = self.settings.deezer_remote_dir.strip("/")
+            if remote_prefix and rel_http.startswith(remote_prefix + "/"):
+                rel_http = rel_http[len(remote_prefix) + 1:]
+            encoded_url_path = "/".join(quote(seg) for seg in rel_http.split("/") if seg)
+            suffix = Path(rel_http).suffix.lower() or ".mp3"
+            dest = workdir / f"deezer_{music_id}{suffix}"
+            async with client.stream("GET", f"/downloads/{encoded_url_path}", params={"as_attachment": "true"}) as dl:
+                if dl.status_code >= 400:
+                    raise DeezerError("Reported download file not accessible in volume or HTTP /downloads")
+                with dest.open("wb") as out_fp:
+                    async for chunk in dl.aiter_bytes(64 * 1024):
+                        out_fp.write(chunk)
+            return dest
+
+    def _extract_reported_path(self, result: Any) -> str:
+        """Unpack a string, list or HTML-escaped Python list literal returned by kmille/deezer-downloader."""
+        candidate = result
+        if isinstance(candidate, str):
+            unescaped = html.unescape(candidate).strip()
+            if unescaped.startswith("[") and unescaped.endswith("]"):
+                try:
+                    parsed = ast.literal_eval(unescaped)
+                    if isinstance(parsed, list) and parsed:
+                        candidate = parsed[0]
+                except (ValueError, SyntaxError):
+                    candidate = unescaped
+            else:
+                candidate = unescaped
+        elif isinstance(candidate, list) and candidate:
+            candidate = candidate[0]
+
+        raw = str(candidate or "").strip()
+        if not raw or raw == "None":
             raise DeezerError("deezer-downloader did not report an explicit output path")
+        return raw
 
+    def _try_resolve_shared_volume_path(self, raw: str) -> Path | None:
+        """Resolve an explicit deezer-downloader result inside the shared volume if mounted locally."""
+        base = self.settings.deezer_download_dir.resolve()
         remote = self.settings.deezer_remote_dir.rstrip("/")
         candidates: list[Path] = []
         if remote and raw.startswith(remote + "/"):
@@ -229,9 +266,10 @@ class DeezerClient:
                 candidates.append(base / joined[len(remote) + 1:])
         if not raw.startswith("/"):
             candidates.append(base / raw)
+            candidates.append(base / "songs" / Path(raw).name)
 
         for candidate in candidates:
             resolved = candidate.resolve()
             if base in resolved.parents and resolved.is_file() and not resolved.is_symlink():
                 return resolved
-        raise DeezerError("Reported download file not present inside shared Deezer volume")
+        return None
